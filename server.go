@@ -1,13 +1,14 @@
 package jasmine
 
 import (
+	"net/http"
+	"path/filepath"
+	"time"
+
 	"git.sr.ht/~sircmpwn/tokidoki/storage"
 	"github.com/1f349/cardcaldav"
 	"github.com/emersion/go-webdav"
 	"github.com/emersion/go-webdav/caldav"
-	"net/http"
-	"path/filepath"
-	"time"
 )
 
 type Conf struct {
@@ -60,6 +61,16 @@ type AuthProvider interface {
 	webdav.UserPrincipalBackend
 }
 
+type debugResponseWriter struct {
+	http.ResponseWriter
+	statusCode int
+}
+
+func (d *debugResponseWriter) WriteHeader(statusCode int) {
+	d.statusCode = statusCode
+	d.ResponseWriter.WriteHeader(statusCode)
+}
+
 func NewHttpServer(conf Conf, wd string) *http.Server {
 	cardcaldav.SetupLogger(Logger)
 	principle := NewAuth(conf.DB, Logger)
@@ -85,18 +96,19 @@ func NewHttpServer(conf Conf, wd string) *http.Server {
 
 	r2 := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 		t := time.Now()
-		r.ServeHTTP(rw, req)
+		drw := &debugResponseWriter{rw, 0}
+		r.ServeHTTP(drw, req)
 		td := time.Since(t)
-		Logger.Debug("Request", "method", req.Method, "url", req.URL.String(), "remote", req.RemoteAddr, "dur", td.String())
+		Logger.Debug("Request", "method", req.Method, "url", req.URL.String(), "status", drw.statusCode, "remote", req.RemoteAddr, "dur", td.String())
 	})
 
 	return &http.Server{
 		Addr:              conf.Listen,
 		Handler:           r2,
-		ReadTimeout:       time.Minute,
+		ReadTimeout:       time.Minute * 5,
 		ReadHeaderTimeout: time.Minute,
-		WriteTimeout:      time.Minute,
-		IdleTimeout:       time.Minute,
-		MaxHeaderBytes:    2500,
+		WriteTimeout:      time.Minute * 5,
+		IdleTimeout:       time.Minute * 10,
+		MaxHeaderBytes:    1024 * 8,
 	}
 }
