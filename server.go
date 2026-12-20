@@ -1,8 +1,11 @@
 package jasmine
 
 import (
+	"io"
 	"net/http"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"git.sr.ht/~sircmpwn/tokidoki/storage"
@@ -12,8 +15,9 @@ import (
 )
 
 type Conf struct {
-	Listen string `json:"listen"`
-	DB     string `json:"db"`
+	Listen     string `json:"listen"`
+	DB         string `json:"db"`
+	DebugLevel int    `json:"debug,omitempty"`
 }
 
 type jasmineHandler struct {
@@ -63,16 +67,45 @@ type AuthProvider interface {
 
 type debugResponseWriter struct {
 	http.ResponseWriter
-	statusCode int
+	statusCode   int
+	output       string
+	debugLevel   int
+	headerOutput string
+}
+
+func (d *debugResponseWriter) Write(b []byte) (int, error) {
+	if d.debugLevel > 3 && len(b) > 0 {
+		d.output += strconv.Quote(string(b))
+	}
+	return d.ResponseWriter.Write(b)
 }
 
 func (d *debugResponseWriter) WriteHeader(statusCode int) {
 	d.statusCode = statusCode
 	d.ResponseWriter.WriteHeader(statusCode)
+	if d.debugLevel > 3 {
+		var sb strings.Builder
+		_ = d.Header().Write(&sb)
+		d.headerOutput = strconv.Quote(sb.String())
+	}
+}
+
+type debugReadCloser struct {
+	io.ReadCloser
+	output     string
+	debugLevel int
+}
+
+func (d *debugReadCloser) Read(p []byte) (n int, err error) {
+	n, err = d.Read(p)
+	if d.debugLevel > 3 && len(p) > 0 && n > 0 {
+		d.output += strconv.Quote(string(p[:n]))
+	}
+	return
 }
 
 func NewHttpServer(conf Conf, wd string) *http.Server {
-	cardcaldav.SetupLogger(Logger)
+	cardcaldav.SetupLogger(Logger, conf.DebugLevel)
 	principle := NewAuth(conf.DB, Logger)
 
 	calStorage, _, err := storage.NewFilesystem(filepath.Join(wd, "storage"), "/calendar/", "/contacts/", principle)
@@ -96,10 +129,15 @@ func NewHttpServer(conf Conf, wd string) *http.Server {
 
 	r2 := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 		t := time.Now()
-		drw := &debugResponseWriter{rw, 0}
+		var sb strings.Builder
+		_ = req.Header.Write(&sb)
+		headerOutput := strconv.Quote(sb.String())
+		drc := &debugReadCloser{req.Body, "", conf.DebugLevel}
+		req.Body = drc
+		drw := &debugResponseWriter{rw, 0, "", conf.DebugLevel, ""}
 		r.ServeHTTP(drw, req)
 		td := time.Since(t)
-		Logger.Debug("Request", "method", req.Method, "url", req.URL.String(), "status", drw.statusCode, "remote", req.RemoteAddr, "dur", td.String())
+		Logger.Debug("Request", "method", req.Method, "url", req.URL.String(), "status", drw.statusCode, "remote", req.RemoteAddr, "dur", td.String(), "reqhead", headerOutput, "reqbody", drc.output, "resphead", drw.headerOutput, "respbody", drw.output)
 	})
 
 	return &http.Server{
