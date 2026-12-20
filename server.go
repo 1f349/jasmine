@@ -129,9 +129,12 @@ func NewHttpServer(conf Conf, wd string) *http.Server {
 
 	r2 := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 		t := time.Now()
-		var sb strings.Builder
-		_ = req.Header.Write(&sb)
-		headerOutput := strconv.Quote(sb.String())
+		headerOutput := ""
+		if conf.DebugLevel > 3 {
+			var sb strings.Builder
+			_ = req.Header.Write(&sb)
+			headerOutput = strconv.Quote(sb.String())
+		}
 		drc := &debugReadCloser{req.Body, "", conf.DebugLevel}
 		req.Body = drc
 		drw := &debugResponseWriter{rw, 0, "", conf.DebugLevel, ""}
