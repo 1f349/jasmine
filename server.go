@@ -97,7 +97,7 @@ type debugReadCloser struct {
 }
 
 func (d *debugReadCloser) Read(p []byte) (n int, err error) {
-	n, err = d.Read(p)
+	n, err = d.ReadCloser.Read(p)
 	if d.debugLevel > 3 && len(p) > 0 && n > 0 {
 		d.output += strconv.Quote(string(p[:n]))
 	}
